@@ -15,6 +15,9 @@ from collections import deque
 from threading import Lock
 from functools import wraps
 
+# 导入认证装饰器
+from auth import require_path_prefix, require_admin_auth, require_path_and_admin
+
 # ---------- 日志配置 ----------
 
 # 内存日志缓冲区 (保留最近 3000 条日志，重启后清空)
@@ -323,6 +326,19 @@ class MultiAccountManager:
                 del self.global_session_cache[key]
             logger.info(f"[CACHE] LRU清理 {remove_count} 个最旧会话缓存")
 
+    async def start_background_cleanup(self):
+        """启动后台缓存清理任务（每5分钟执行一次）"""
+        try:
+            while True:
+                await asyncio.sleep(300)  # 5分钟
+                async with self._lock:
+                    self._clean_expired_cache()
+                    self._ensure_cache_size()
+        except asyncio.CancelledError:
+            logger.info("[CACHE] 后台清理任务已停止")
+        except Exception as e:
+            logger.error(f"[CACHE] 后台清理任务异常: {e}")
+
     async def set_session_cache(self, conv_key: str, account_id: str, session_id: str):
         """线程安全地设置会话缓存"""
         async with self._lock:
@@ -481,12 +497,21 @@ def update_accounts_config(accounts_data: list):
 def delete_account(account_id: str):
     """删除单个账户"""
     accounts_data = load_accounts_from_source()
-    # 修复：正确匹配账户ID（考虑默认值）
+
+    # 修复：使用更稳定的匹配逻辑（比较 ID 或 secure_c_ses）
+    # 避免因索引变化导致 ID 不匹配
     filtered = []
     for i, acc in enumerate(accounts_data, 1):
-        acc_id = acc.get("id", f"account_{i}")
-        if acc_id != account_id:
+        # 如果账户有显式的 id 字段，使用它；否则使用 secure_c_ses 或索引
+        acc_id = acc.get("id")
+        if not acc_id:
+            # 无显式 ID 时，使用 secure_c_ses 作为唯一标识
+            acc_id = acc.get("secure_c_ses", f"account_{i}")
+
+        # 同时检查 account_id 是否匹配 ID 或 secure_c_ses
+        if acc_id != account_id and acc.get("secure_c_ses") != account_id:
             filtered.append(acc)
+
     save_accounts_to_file(filtered)
     reload_accounts()
 
@@ -693,6 +718,14 @@ if IMAGE_DIR == "/data/images":
     logger.info(f"[SYSTEM] 图片静态服务已启用: /images/ -> {IMAGE_DIR} (持久化存储)")
 else:
     logger.info(f"[SYSTEM] 图片静态服务已启用: /images/ -> {IMAGE_DIR} (临时存储，重启会丢失)")
+
+# ---------- 后台任务启动 ----------
+@app.on_event("startup")
+async def startup_event():
+    """应用启动时初始化后台任务"""
+    # 启动缓存清理任务
+    asyncio.create_task(multi_account_mgr.start_background_cleanup())
+    logger.info("[SYSTEM] 后台缓存清理任务已启动（间隔: 5分钟）")
 
 # ---------- 认证装饰器 ----------
 
@@ -1772,18 +1805,9 @@ async def home(request: Request):
     return HTMLResponse(content=html_content)
 
 @app.get("/{path_prefix}/admin")
-@app.get("/{path_prefix}/admin/")
+@require_path_and_admin(PATH_PREFIX, ADMIN_KEY)
 async def admin_home(path_prefix: str, request: Request, key: str = None, authorization: str = Header(None)):
     """管理首页 - 显示API信息和错误提醒"""
-    # 验证路径前缀
-    if path_prefix != PATH_PREFIX:
-        raise HTTPException(404, "Not Found")
-
-    # 验证管理员密钥
-    admin_key = key or (authorization.replace("Bearer ", "") if authorization and authorization.startswith("Bearer ") else authorization)
-    if admin_key != ADMIN_KEY:
-        raise HTTPException(404, "Not Found")
-
     # 显示管理页面（不显示隐藏提示）
     html_content = generate_admin_html(request, show_hide_tip=False)
     return HTMLResponse(content=html_content)
