@@ -727,23 +727,9 @@ async def startup_event():
     asyncio.create_task(multi_account_mgr.start_background_cleanup())
     logger.info("[SYSTEM] 后台缓存清理任务已启动（间隔: 5分钟）")
 
-# ---------- 认证装饰器 ----------
-
-def require_admin_key(func):
-    """验证管理员密钥（支持 URL 参数或 Header）"""
-    @wraps(func)
-    async def wrapper(*args, key: str = None, authorization: str = None, **kwargs):
-        # 支持 URL 参数 ?key=xxx 或 Authorization Header
-        admin_key = key
-        if not admin_key and authorization:
-            admin_key = authorization.replace("Bearer ", "") if authorization.startswith("Bearer ") else authorization
-
-        if admin_key != ADMIN_KEY:
-            # 返回 404 而不是 401，假装端点不存在
-            raise HTTPException(404, "Not Found")
-
-        return await func(*args, **kwargs)
-    return wrapper
+# ---------- 导入模板模块 ----------
+# 注意：必须在所有全局变量初始化之后导入，避免循环依赖
+import templates
 
 # ---------- 日志脱敏函数 ----------
 def get_sanitized_logs(limit: int = 100) -> list:
@@ -1801,7 +1787,7 @@ async def home(request: Request):
         raise HTTPException(404, "Not Found")
 
     # 显示管理页面（带隐藏提示）
-    html_content = generate_admin_html(request, show_hide_tip=True)
+    html_content = templates.generate_admin_html(request, show_hide_tip=True)
     return HTMLResponse(content=html_content)
 
 @app.get("/{path_prefix}/admin")
@@ -1809,7 +1795,7 @@ async def home(request: Request):
 async def admin_home(path_prefix: str, request: Request, key: str = None, authorization: str = Header(None)):
     """管理首页 - 显示API信息和错误提醒"""
     # 显示管理页面（不显示隐藏提示）
-    html_content = generate_admin_html(request, show_hide_tip=False)
+    html_content = templates.generate_admin_html(request, show_hide_tip=False)
     return HTMLResponse(content=html_content)
 
 @app.get("/{path_prefix}/v1/models")
@@ -2005,10 +1991,9 @@ async def admin_clear_logs(path_prefix: str, confirm: str = None, key: str = Non
     }
 
 @app.get("/{path_prefix}/admin/log/html")
-@require_path_and_admin(PATH_PREFIX, ADMIN_KEY)
-async def admin_logs_html(path_prefix: str, key: str = None, authorization: str = Header(None)):
+async def admin_logs_html_route(path_prefix: str, key: str = None, authorization: str = Header(None)):
     """返回美化的 HTML 日志查看界面"""
-    html_content = r"""
+    return await templates.admin_logs_html(path_prefix, key, authorization)
     <!DOCTYPE html>
     <html>
     <head>
