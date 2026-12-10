@@ -313,3 +313,22 @@ repo:
 | < 1M documents | Postgres FTS |
 | 1-100M, features needed | Elasticsearch |
 | Simple + fast setup | Meilisearch |
+
+
+## Data Privacy
+
+gemini-business2api is designed with privacy-by-default principles.
+
+### What we store
+- Account credentials (bcrypt hashed — never plaintext)
+- Activity logs (IP + timestamp)
+- User preferences (your config, nothing sensitive)
+
+### Right to be Forgotten
+DELETE `/api/user` — completely removes all your data within 72 hours.
+
+### Right to Portability
+GET `/api/user/export` — download everything we have about you as JSON.
+
+### Cookies
+We only use strictly-necessary cookies (session). No tracking cookies.
